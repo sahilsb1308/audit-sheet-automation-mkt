@@ -9,8 +9,44 @@ warnings.filterwarnings('ignore')
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
 
-DEST_ID  = '1hbs9LKaUkYAgz16axgTkuj1SBcJ9fS1Nl6mxme2qUJ0'
-SA_FILE  = os.path.join(os.path.dirname(__file__), 'service_account.json')
+DEST_ID        = '1hbs9LKaUkYAgz16axgTkuj1SBcJ9fS1Nl6mxme2qUJ0'
+STATUS_SRC_ID  = '1bUGowMn1jDjjK6eEnfy84OGfwgGuOnWIltnlu4caTa8'
+SA_FILE        = os.path.join(os.path.dirname(__file__), 'service_account.json')
+
+# Status enrichment config: read D2C Live Status from STATUS_SRC_ID and write to dest tabs
+# header_row is 1-based; name_col / status_col are 0-based
+STATUS_TABS = [
+    {
+        'source_tab':        "Nov'26",
+        'source_header_row': 3,   # row 3 has headers in source
+        'source_name_col':   0,   # Name
+        'source_status_col': 17,  # D2C Live Status
+        'dest_tab':          "November'26 SB",
+        'dest_header_row':   3,
+        'dest_name_col':     0,
+        'dest_status_col':   9,   # Status column in dest
+    },
+    {
+        'source_tab':        "Dec'26",   # may not exist yet — handled gracefully
+        'source_header_row': 3,
+        'source_name_col':   0,
+        'source_status_col': 17,
+        'dest_tab':          "December'26",
+        'dest_header_row':   3,
+        'dest_name_col':     0,
+        'dest_status_col':   None,  # find dynamically from dest header
+    },
+    {
+        'source_tab':        "Nov'26",
+        'source_header_row': 3,
+        'source_name_col':   0,
+        'source_status_col': 17,
+        'dest_tab':          'Nov Link Tracker',
+        'dest_header_row':   1,
+        'dest_name_col':     1,   # Name at index 1 in dest
+        'dest_status_col':   6,   # Status at index 6 in dest
+    },
+]
 
 TABS = [
     {
@@ -50,6 +86,12 @@ def col_letter(idx):
     return chr(64 + idx // 26) + chr(65 + idx % 26)
 
 
+def tab_range(tab, cell_range):
+    """Build a valid Sheets API range, escaping apostrophes in tab names."""
+    escaped = tab.replace("'", "''")
+    return f"'{escaped}'!{cell_range}"
+
+
 def get_creds():
     # GitHub Actions: load from env var GOOGLE_SERVICE_ACCOUNT
     sa_env = os.environ.get('GOOGLE_SERVICE_ACCOUNT')
@@ -63,6 +105,98 @@ def get_creds():
     )
 
 
+def enrich_status(sheets):
+    """Read D2C Live Status from STATUS_SRC_ID and write to matching rows in dest tabs."""
+    # Cache source statuses per tab (avoid re-fetching same source tab)
+    src_cache = {}
+
+    for cfg in STATUS_TABS:
+        dest = cfg['dest_tab']
+        src_tab = cfg['source_tab']
+        print(f'Enriching status → {dest}...')
+
+        # Read source name→status map (cached)
+        if src_tab not in src_cache:
+            try:
+                res = sheets.spreadsheets().values().get(
+                    spreadsheetId=STATUS_SRC_ID,
+                    range=tab_range(src_tab, 'A:T'),
+                    valueRenderOption='FORMATTED_VALUE'
+                ).execute()
+                src_rows = res.get('values', [])
+            except Exception as e:
+                print(f'  Source tab "{src_tab}" not found, skipping ({e})')
+                src_cache[src_tab] = {}
+                continue
+
+            name_col   = cfg['source_name_col']
+            status_col = cfg['source_status_col']
+            hdr        = cfg['source_header_row'] - 1  # 0-based index of header row
+            name_status = {}
+            for row in src_rows[hdr + 1:]:  # data rows after header
+                name = row[name_col].strip() if len(row) > name_col else ''
+                status = row[status_col].strip() if len(row) > status_col else ''
+                if name:
+                    name_status[name.lower()] = status
+            src_cache[src_tab] = name_status
+            print(f'  Source: {len(name_status)} names with status loaded')
+
+        name_status = src_cache[src_tab]
+        if not name_status:
+            print(f'  No source data, skipping')
+            continue
+
+        # Read dest rows
+        try:
+            res2 = sheets.spreadsheets().values().get(
+                spreadsheetId=DEST_ID,
+                range=tab_range(dest, 'A:Z'),
+                valueRenderOption='FORMATTED_VALUE'
+            ).execute()
+            dest_rows = res2.get('values', [])
+        except Exception as e:
+            print(f'  Dest tab "{dest}" not readable, skipping ({e})')
+            continue
+
+        hdr_idx    = cfg['dest_header_row'] - 1  # 0-based
+        name_col_d = cfg['dest_name_col']
+        status_col_d = cfg['dest_status_col']
+
+        # If dest_status_col is None, find it from header row
+        if status_col_d is None and len(dest_rows) > hdr_idx:
+            hdr_row = dest_rows[hdr_idx]
+            for i, h in enumerate(hdr_row):
+                if 'status' in h.strip().lower():
+                    status_col_d = i
+                    break
+            if status_col_d is None:
+                print(f'  No Status column found in {dest}, skipping')
+                continue
+
+        status_col_letter = col_letter(status_col_d)
+        updates = []
+        for row_i, row in enumerate(dest_rows[hdr_idx + 1:], start=hdr_idx + 2):  # 1-based sheet row
+            name = row[name_col_d].strip() if len(row) > name_col_d else ''
+            if not name:
+                continue
+            status = name_status.get(name.lower(), '')
+            if status:
+                updates.append({
+                    'range': tab_range(dest, f"{status_col_letter}{row_i}"),
+                    'values': [[status]]
+                })
+
+        if updates:
+            sheets.spreadsheets().values().batchUpdate(
+                spreadsheetId=DEST_ID,
+                body={'valueInputOption': 'RAW', 'data': updates}
+            ).execute()
+            print(f'  {len(updates)} status cells written ✅')
+        else:
+            print(f'  No matching names found')
+        time.sleep(0.5)
+
+
 def run():
     creds  = get_creds()
     sheets = build('sheets', 'v4', credentials=creds)
@@ -74,15 +208,21 @@ def run():
         dest = tab['dest_tab']
         print(f'Syncing {dest}...')
 
-        # Clear destination
-        sheets.spreadsheets().values().clear(
-            spreadsheetId=DEST_ID, range=f"'{dest}'!A:AZ"
-        ).execute()
+        # Clear destination (skip if tab doesn't exist yet)
+        try:
+            sheets.spreadsheets().values().clear(
+                spreadsheetId=DEST_ID, range=tab_range(dest, 'A:AZ')
+            ).execute()
+        except Exception as e:
+            if '400' in str(e) or 'parse range' in str(e).lower() or 'Unable to parse' in str(e):
+                print(f'  Tab "{dest}" not found in destination, skipping')
+                continue
+            raise
 
         # Read from source
         res = sheets.spreadsheets().values().get(
             spreadsheetId=tab['source_id'],
-            range=f"'{tab['source_tab']}'!A:Z",
+            range=tab_range(tab['source_tab'], 'A:Z'),
             valueRenderOption='FORMATTED_VALUE'
         ).execute()
         rows = res.get('values', [])
@@ -103,7 +243,7 @@ def run():
         # Write data
         sheets.spreadsheets().values().update(
             spreadsheetId=DEST_ID,
-            range=f"'{dest}'!A1",
+            range=tab_range(dest, 'A1'),
             valueInputOption='RAW',
             body={'values': rows}
         ).execute()
@@ -130,7 +270,7 @@ def run():
         link_col_ltr = col_letter(link_col_dest)
         data_row     = data_start
 
-        formula_cell = f"'{dest}'!{open_col}{header_row_idx + 1}"
+        formula_cell = tab_range(dest, f"{open_col}{header_row_idx + 1}")
         formula = (
             f'={{"Open Link";ARRAYFORMULA(IF({link_col_ltr}{data_row}:{link_col_ltr}="","",HYPERLINK({link_col_ltr}{data_row}:{link_col_ltr},"Open")))}}'
         )
@@ -157,6 +297,10 @@ def run():
         ]}).execute()
         print(f'  Open Link column added at col {open_col} ✅')
         time.sleep(1)
+
+    # Enrich Status column from status source sheet
+    print()
+    enrich_status(sheets)
 
     print(f'\nDone ✅  https://docs.google.com/spreadsheets/d/{DEST_ID}/edit')
 
