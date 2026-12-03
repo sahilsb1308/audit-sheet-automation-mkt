@@ -2,7 +2,7 @@ name: Sync BCA Tabs
 
 on:
   schedule:
-    - cron: '0 2 * * *'   # runs daily at 7:30 AM IST (2:00 AM UTC)
+    - cron: '30 8 * * *'   # runs daily at 2:00 PM IST (8:30 AM UTC)
   workflow_dispatch:        # allows manual trigger from GitHub UI
 
 jobs:
@@ -24,6 +24,4 @@ jobs:
       - name: Run BCA tab sync
         env:
           GOOGLE_SERVICE_ACCOUNT: ${{ secrets.GOOGLE_SERVICE_ACCOUNT }}
-          CLICKPOST_USERNAME: ${{ secrets.CLICKPOST_USERNAME }}
-          CLICKPOST_KEY: ${{ secrets.CLICKPOST_KEY }}
         run: python sync_bca_tabs.py
