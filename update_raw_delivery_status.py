@@ -13,8 +13,8 @@ SA_FILE    = os.path.join(os.path.dirname(__file__), 'service_account.json')
 CACHE_FILE = os.path.join(os.path.dirname(__file__), 'clickpost_cache_Sep_2026.json')
 CSV_PATH   = '/Users/sahil/Desktop/order-report-20260831-20260930.csv'
 
-CP_USERNAME = 'swissbeauty'
-CP_KEY      = '91c6a923-84ee-42d6-b0d3-ffd7190fea5a'
+CP_USERNAME = os.environ.get('CLICKPOST_USERNAME', 'swissbeauty')
+CP_KEY      = os.environ.get('CLICKPOST_KEY', '')
 CP_API      = 'https://api.clickpost.in/api/v2/track-order/'
 BATCH_SIZE  = 10
 SLEEP_SEC   = 0.15

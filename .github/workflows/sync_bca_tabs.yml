@@ -24,4 +24,6 @@ jobs:
       - name: Run BCA tab sync
         env:
           GOOGLE_SERVICE_ACCOUNT: ${{ secrets.GOOGLE_SERVICE_ACCOUNT }}
+          CLICKPOST_USERNAME: ${{ secrets.CLICKPOST_USERNAME }}
+          CLICKPOST_KEY: ${{ secrets.CLICKPOST_KEY }}
         run: python sync_bca_tabs.py

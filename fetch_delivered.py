@@ -17,8 +17,8 @@ SHEET_ID  = '1Vk1WXcbpiJVkhxr_taQo6nDPueGHQCVgNiyq9gb6e_8'
 SA_FILE   = os.path.join(os.path.dirname(__file__), 'service_account.json')
 DATA_TAB  = 'Affiliate Data'  # overridden at runtime
 
-CP_USERNAME = 'swissbeauty'
-CP_KEY      = '91c6a923-84ee-42d6-b0d3-ffd7190fea5a'
+CP_USERNAME = os.environ.get('CLICKPOST_USERNAME', 'swissbeauty')
+CP_KEY      = os.environ.get('CLICKPOST_KEY', '')
 CP_API      = 'https://api.clickpost.in/api/v2/track-order/'
 BATCH_SIZE  = 10   # Clickpost URL limit ~360 chars; 10 AWBs fits safely
 SLEEP_SEC   = 0.15  # polite delay between batches
